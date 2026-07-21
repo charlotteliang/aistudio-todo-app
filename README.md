@@ -10,11 +10,18 @@ View your app in AI Studio: https://aistudio-preprod.corp.google.com/apps/drive/
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
+**Prerequisites:**  Node.js, a Firebase project with Firestore enabled
 
 
 1. Install dependencies:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
+2. Copy `.env.example` to `.env.local` and fill in your Firebase web app config
+   (Firebase console → Project settings → Your apps → SDK setup and configuration)
+3. Deploy the security rules: `npx firebase-tools deploy --only firestore:rules --project <your-project-id>`
+4. Run the app:
    `npm run dev`
+
+Todos are stored in a `todos` collection in Firestore and sync live across
+tabs/devices via `onSnapshot`. There's no auth in this simple version, so the
+Firestore rules in `firestore.rules` leave the collection open to anyone with
+the web config — add Firebase Auth before using this for anything real.

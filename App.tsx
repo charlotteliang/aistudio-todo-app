@@ -1,58 +1,66 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import {
+  collection,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  query,
+  orderBy,
+  writeBatch,
+} from 'firebase/firestore';
+import { db } from './firebase';
 import { Todo, FilterType } from './types';
 import Header from './components/Header';
 import TodoInput from './components/TodoInput';
 import TodoList from './components/TodoList';
 import FilterControls from './components/FilterControls';
 
-const App: React.FC = () => {
-  const [todos, setTodos] = useState<Todo[]>(() => {
-    try {
-      const items = window.localStorage.getItem('todos');
-      return items ? JSON.parse(items) : [];
-    } catch (error) {
-      console.error("Error reading from localStorage", error);
-      return [];
-    }
-  });
+const todosCollection = collection(db, 'todos');
 
+const App: React.FC = () => {
+  const [todos, setTodos] = useState<Todo[]>([]);
   const [filter, setFilter] = useState<FilterType>(FilterType.ALL);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem('todos', JSON.stringify(todos));
-    } catch (error) {
-      console.error("Error writing to localStorage", error);
-    }
-  }, [todos]);
+    const todosQuery = query(todosCollection, orderBy('createdAt', 'desc'));
+    const unsubscribe = onSnapshot(todosQuery, snapshot => {
+      setTodos(snapshot.docs.map(d => ({ id: d.id, ...d.data() } as Todo)));
+    }, error => {
+      console.error('Error syncing todos from Firestore', error);
+    });
+    return unsubscribe;
+  }, []);
 
   const addTodo = useCallback((text: string) => {
     if (text.trim() === '') return;
-    const newTodo: Todo = {
-      id: crypto.randomUUID(),
+    addDoc(todosCollection, {
       text,
       completed: false,
       createdAt: Date.now(),
-    };
-    setTodos(prevTodos => [newTodo, ...prevTodos]);
+    }).catch(error => console.error('Error adding todo', error));
   }, []);
 
   const toggleTodo = useCallback((id: string) => {
-    setTodos(prevTodos =>
-      prevTodos.map(todo =>
-        todo.id === id ? { ...todo, completed: !todo.completed } : todo
-      )
-    );
-  }, []);
+    const target = todos.find(todo => todo.id === id);
+    if (!target) return;
+    updateDoc(doc(db, 'todos', id), { completed: !target.completed })
+      .catch(error => console.error('Error toggling todo', error));
+  }, [todos]);
 
   const deleteTodo = useCallback((id: string) => {
-    setTodos(prevTodos => prevTodos.filter(todo => todo.id !== id));
+    deleteDoc(doc(db, 'todos', id)).catch(error => console.error('Error deleting todo', error));
   }, []);
 
   const clearCompleted = useCallback(() => {
-    setTodos(prevTodos => prevTodos.filter(todo => !todo.completed));
-  }, []);
+    const completed = todos.filter(todo => todo.completed);
+    if (completed.length === 0) return;
+    const batch = writeBatch(db);
+    completed.forEach(todo => batch.delete(doc(db, 'todos', todo.id)));
+    batch.commit().catch(error => console.error('Error clearing completed todos', error));
+  }, [todos]);
 
   const filteredTodos = useMemo(() => {
     switch (filter) {

@@ -1,0 +1,22 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // No auth in this simple demo app, so the todos collection is open to
+    // anyone with the project's web config. Add Firebase Auth + per-user
+    // ownership checks before using this for anything real.
+    match /todos/{todoId} {
+      allow read: if true;
+      allow create: if request.resource.data.keys().hasOnly(['text', 'completed', 'createdAt'])
+        && request.resource.data.text is string
+        && request.resource.data.completed is bool
+        && request.resource.data.createdAt is number;
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['completed']);
+      allow delete: if true;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
