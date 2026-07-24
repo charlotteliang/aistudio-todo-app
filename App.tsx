@@ -1,58 +1,128 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { onAuthStateChanged, signInAnonymously, User } from 'firebase/auth';
+import {
+  collection,
+  query,
+  where,
+  orderBy,
+  onSnapshot,
+  addDoc,
+  updateDoc,
+  deleteDoc,
+  doc,
+  writeBatch,
+} from 'firebase/firestore';
+import { auth, db } from './firebase';
 import { Todo, FilterType } from './types';
 import Header from './components/Header';
 import TodoInput from './components/TodoInput';
 import TodoList from './components/TodoList';
 import FilterControls from './components/FilterControls';
 
-const App: React.FC = () => {
-  const [todos, setTodos] = useState<Todo[]>(() => {
-    try {
-      const items = window.localStorage.getItem('todos');
-      return items ? JSON.parse(items) : [];
-    } catch (error) {
-      console.error("Error reading from localStorage", error);
-      return [];
-    }
-  });
+const todosCollection = collection(db, 'todos');
 
+const App: React.FC = () => {
+  const [user, setUser] = useState<User | null>(null);
+  const [todos, setTodos] = useState<Todo[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterType>(FilterType.ALL);
 
   useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (currentUser) {
+        setUser(currentUser);
+      } else {
+        signInAnonymously(auth).catch((err) => {
+          console.error('Error signing in anonymously', err);
+          setError('Could not connect to Firebase. Check your .env.local config.');
+          setLoading(false);
+        });
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+
+    const q = query(
+      todosCollection,
+      where('userId', '==', user.uid),
+      orderBy('createdAt', 'desc')
+    );
+
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const items = snapshot.docs.map((docSnap) => ({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<Todo, 'id'>),
+        }));
+        setTodos(items);
+        setLoading(false);
+      },
+      (err) => {
+        console.error('Error syncing todos from Firestore', err);
+        setError('Could not sync todos. Check your Firestore security rules.');
+        setLoading(false);
+      }
+    );
+
+    return unsubscribe;
+  }, [user]);
+
+  const addTodo = useCallback(
+    async (text: string) => {
+      if (text.trim() === '' || !user) return;
+      try {
+        await addDoc(todosCollection, {
+          text,
+          completed: false,
+          createdAt: Date.now(),
+          userId: user.uid,
+        });
+      } catch (err) {
+        console.error('Error adding todo', err);
+        setError('Failed to add todo.');
+      }
+    },
+    [user]
+  );
+
+  const toggleTodo = useCallback(async (id: string) => {
+    const target = todos.find((todo) => todo.id === id);
+    if (!target) return;
     try {
-      window.localStorage.setItem('todos', JSON.stringify(todos));
-    } catch (error) {
-      console.error("Error writing to localStorage", error);
+      await updateDoc(doc(db, 'todos', id), { completed: !target.completed });
+    } catch (err) {
+      console.error('Error toggling todo', err);
+      setError('Failed to update todo.');
     }
   }, [todos]);
 
-  const addTodo = useCallback((text: string) => {
-    if (text.trim() === '') return;
-    const newTodo: Todo = {
-      id: crypto.randomUUID(),
-      text,
-      completed: false,
-      createdAt: Date.now(),
-    };
-    setTodos(prevTodos => [newTodo, ...prevTodos]);
+  const deleteTodo = useCallback(async (id: string) => {
+    try {
+      await deleteDoc(doc(db, 'todos', id));
+    } catch (err) {
+      console.error('Error deleting todo', err);
+      setError('Failed to delete todo.');
+    }
   }, []);
 
-  const toggleTodo = useCallback((id: string) => {
-    setTodos(prevTodos =>
-      prevTodos.map(todo =>
-        todo.id === id ? { ...todo, completed: !todo.completed } : todo
-      )
-    );
-  }, []);
-
-  const deleteTodo = useCallback((id: string) => {
-    setTodos(prevTodos => prevTodos.filter(todo => todo.id !== id));
-  }, []);
-
-  const clearCompleted = useCallback(() => {
-    setTodos(prevTodos => prevTodos.filter(todo => !todo.completed));
-  }, []);
+  const clearCompleted = useCallback(async () => {
+    const completed = todos.filter((todo) => todo.completed);
+    if (completed.length === 0) return;
+    try {
+      const batch = writeBatch(db);
+      completed.forEach((todo) => batch.delete(doc(db, 'todos', todo.id)));
+      await batch.commit();
+    } catch (err) {
+      console.error('Error clearing completed todos', err);
+      setError('Failed to clear completed todos.');
+    }
+  }, [todos]);
 
   const filteredTodos = useMemo(() => {
     switch (filter) {
@@ -73,10 +143,19 @@ const App: React.FC = () => {
       <div className="max-w-xl mx-auto">
         <Header />
         <main className="bg-white dark:bg-gray-800 rounded-lg shadow-custom overflow-hidden mt-8">
+          {error && (
+            <div className="p-4 bg-red-50 dark:bg-red-900/30 text-red-600 dark:text-red-400 text-sm border-b border-red-100 dark:border-red-900/50">
+              {error}
+            </div>
+          )}
           <TodoInput onAddTodo={addTodo} />
-          <TodoList todos={filteredTodos} onToggleTodo={toggleTodo} onDeleteTodo={deleteTodo} />
+          {loading ? (
+            <div className="p-8 text-center text-gray-500 dark:text-gray-400">Loading todos...</div>
+          ) : (
+            <TodoList todos={filteredTodos} onToggleTodo={toggleTodo} onDeleteTodo={deleteTodo} />
+          )}
           {todos.length > 0 && (
-             <FilterControls 
+             <FilterControls
                 filter={filter}
                 setFilter={setFilter}
                 activeCount={activeCount}
@@ -86,7 +165,7 @@ const App: React.FC = () => {
           )}
         </main>
         <footer className="text-center text-gray-500 dark:text-gray-400 mt-8 text-sm">
-          <p>Drag and drop to reorder list (not implemented)</p>
+          <p>Synced in real time with Firebase Firestore</p>
         </footer>
       </div>
     </div>

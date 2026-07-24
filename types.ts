@@ -4,6 +4,7 @@ export interface Todo {
   text: string;
   completed: boolean;
   createdAt: number;
+  userId: string;
 }
 
 export enum FilterType {
